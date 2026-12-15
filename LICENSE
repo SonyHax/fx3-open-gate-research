@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 Independent Contributors
+Copyright (c) 2026 SonyHax
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -21,16 +21,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ---
-
-NON-AFFILIATION & HARDWARE RISK NOTICE:
-This project is independent interoperability and camera-architecture research.
-It is not affiliated with, sponsored by, or endorsed by Sony Corporation or
-Sony Group Corporation. "Sony", "ILME-FX3", "Cinema Line", and "XAVC" are
-trademarks of their respective owners, used strictly for compatibility
-identification.
-
-No Sony firmware files, proprietary binaries, proprietary scripts, or
-encryption/decryption keys are included or redistributed in this repository.
-Modifying camera flash storage carries inherent risk of permanent hardware
-damage ("bricking") and voids manufacturer warranties. Use strictly at your
-own risk.
+Third-party notices:
+- `transport/camera_tests/` is adapted from ArcaneLantern/fx3-open-gate-test.
+- `transport/third_party/sony-pmca-re/` is from ma1co/Sony-PMCA-RE (see its own LICENSE).
+- `doom/doomgeneric/` is based on ozkl/doomgeneric / id Software DOOM (GPL-2.0; see `doom/doomgeneric/`).
+  This repository does NOT include any copyrighted DOOM WAD files.

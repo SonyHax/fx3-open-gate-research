@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Multi-clip unpacker for FX3 v3.1 FX3POOL3 (exFAT or FAT32) -> DaVinci Resolve CinemaDNG + Synced 24-bit WAV!
+
+Automatically scans mounted Slot-1 SD cards (/Volumes/*/M4ROOT/CLIP/*.MP4) and extracts matching
+48 kHz 24-bit PCM AUDIO.wav (2ch or 4ch XLR Top Handle!) straight into each CLIP_XXXX/ folder!
+"""
+import re, shutil, struct, subprocess, sys
+from pathlib import Path
+
+def find_pool() -> Path:
+    if len(sys.argv) > 1:
+        p = Path(sys.argv[1])
+        if p.is_file():
+            return p
+        if (p / "FX3_RAW" / "RAW_POOL.FX3").is_file():
+            return p / "FX3_RAW" / "RAW_POOL.FX3"
+    for vol in sorted(Path("/Volumes").iterdir()):
+        cand = vol / "FX3_RAW" / "RAW_POOL.FX3"
+        if cand.is_file():
+            return cand
+    raise SystemExit("ERROR: Could not find /Volumes/*/FX3_RAW/RAW_POOL.FX3 — mount your CFexpress card first.")
+
+def probe_mp4(mp4: Path) -> tuple[float, str]:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return (0.0, "")
+    try:
+        out = subprocess.check_output(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration:format_tags=timecode",
+             "-of", "default=noprint_wrappers=1", str(mp4)],
+            stderr=subprocess.DEVNULL, text=True
+        )
+        dur, tc = 0.0, ""
+        for ln in out.splitlines():
+            if ln.startswith("duration="):
+                dur = float(ln.split("=", 1)[1])
+            elif ln.startswith("TAG:timecode="):
+                tc = ln.split("=", 1)[1].strip()
+        return (dur, tc)
+    except Exception:
+        return (0.0, "")
+
+def find_slot1_mp4s(pool_vol: Path) -> list[tuple[Path, float, str]]:
+    mp4s = []
+    for vol in sorted(Path("/Volumes").iterdir()):
+        if vol == pool_vol:
+            continue
+        for rel in ("PRIVATE/M4ROOT/CLIP", "M4ROOT/CLIP"):
+            clip_dir = vol / rel
+            if clip_dir.is_dir():
+                for m in sorted(clip_dir.glob("*.MP4"), key=lambda x: x.stat().st_mtime):
+                    if m.name.startswith("._"):
+                        continue
+                    dur, tc = probe_mp4(m)
+                    if dur > 0.2:
+                        mp4s.append((m, dur, tc))
+    return mp4s
+
+def extract_wav(mp4: Path, out_wav: Path) -> bool:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return False
+    r = subprocess.run(
+        [ffmpeg, "-y", "-v", "error", "-i", str(mp4), "-vn", "-c:a", "pcm_s24le", str(out_wav)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    return r.returncode == 0 and out_wav.is_file() and out_wav.stat().st_size > 1000
+
+def main():
+    pool = find_pool()
+    pool_vol = pool.parents[1]
+    print(f"Pool: {pool} ({pool.stat().st_size / 1e9:.2f} GB)")
+    out_root = Path.home() / "Desktop" / "FX3_RAW_Exports"
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    slot1_mp4s = find_slot1_mp4s(pool_vol)
+    if slot1_mp4s:
+        print(f"Found {len(slot1_mp4s)} Slot-1 MP4(s) for automatic 48kHz 24-bit WAV audio sync!")
+    used_mp4s = set()
+
+    with pool.open("rb") as f:
+        hdr = f.read(65536)
+
+    if hdr[:8] == b"FX3POOL3":
+        ver, num_clips, pool_sz, next_off, trimmed = struct.unpack_from("<IIQQI", hdr, 8)
+        print(f"FX3POOL3 v{ver}: {num_clips} clip(s), used={next_off/1e9:.2f}/{pool_sz/1e9:.2f} GB, trimmed={trimmed}")
+        if num_clips == 0:
+            print("No clips recorded in pool yet.")
+            return
+        clip_fmt = "<10IQff72s"
+        clip_sz = struct.calcsize(clip_fmt)
+        off0 = 64
+        for i in range(num_clips):
+            vals = struct.unpack_from(clip_fmt, hdr, off0 + i * clip_sz)
+            cid, w, h, act_w, fbytes, frames, dropped, sv_n, sv_d, w_err, start_off, fps, mbs, info_b = vals
+            info = info_b.split(b"\x00", 1)[0].decode("ascii", "replace")
+            aspect = "3:2 Open Gate" if sv_n == 2848 else "16:9"
+            raw_dur = frames / 23.976
+            print(f"  CLIP_{cid:04d}: {frames} frames ({raw_dur:.2f}s) | {act_w}x{h} {aspect} | "
+                  f"avg_fps={fps:.2f} dropped={dropped} ({mbs:.1f} MB/s) w_err={w_err} [{info}]")
+            cdir = out_root / f"CLIP_{cid:04d}"
+            cdir.mkdir(parents=True, exist_ok=True)
+            with pool.open("rb") as pf:
+                pf.seek(start_off)
+                ok = 0
+                for fi in range(1, frames + 1):
+                    data = pf.read(fbytes)
+                    if len(data) != fbytes or data[:4] != b"II*\x00":
+                        print(f"    Stopped early at frame {fi}")
+                        break
+                    (cdir / f"FX3_RAW_{fi:06d}.dng").write_bytes(data)
+                    ok = fi
+
+            audio_note = "no Slot-1 MP4 matched"
+            if "REC" in info and slot1_mp4s:
+                # Match newest unused Slot-1 MP4 whose duration is within +/-0.8s of RAW duration
+                best = None
+                for m, mdur, mtc in reversed(slot1_mp4s):
+                    if m in used_mp4s:
+                        continue
+                    diff = abs(mdur - raw_dur)
+                    if diff <= 0.8 and (best is None or diff < best[0]):
+                        best = (diff, m, mdur, mtc)
+                if best:
+                    _, m, mdur, mtc = best
+                    if extract_wav(m, cdir / "AUDIO.wav"):
+                        used_mp4s.add(m)
+                        audio_note = f"AUDIO.wav synced from {m.name} (dur={mdur:.2f}s tc={mtc or 'n/a'})"
+                        print(f"    + {audio_note}")
+
+            (cdir / "CLIP_INFO.txt").write_text(
+                f"CLIP_{cid:04d} | {act_w}x{h} ({aspect}, DefaultScale={sv_n}/{sv_d}) | "
+                f"frames={ok} dropped={dropped} fps={fps:.2f} speed={mbs:.1f} MB/s | {info} | {audio_note}\n"
+            )
+            print(f"    -> extracted {ok} DNGs into {cdir}")
+        print(f"\nDONE! Open {out_root} in DaVinci Resolve.")
+        return
+
+    raise SystemExit("RAW_POOL.FX3 does not start with FX3POOL3 header.")
+
+if __name__ == "__main__":
+    main()

@@ -1,25 +1,25 @@
+# Local Python virtual environments & caches
 .venv/
 __pycache__/
 *.pyc
-unpacked/
-emu/build/
+*.pyo
+
+# Camera run logs / session artifacts (contain device-specific telemetry)
 out/
-deploy_permanent/out/
-deploy_permanent/opengated
-deploy_permanent/og_payload.h
-deploy_permanent/logo_payload.h
-deploy_permanent/bt_inplace.sh
-deploy_permanent/fserr_patched.sh
-deploy_permanent/gfp_patched.sh
-deploy_permanent/bt_patched.sh
-deploy_permanent/sha_host_test
-ram_experiments/native4224_sites.h
-upstream_designs/
-*.so
-*.bin
-*.DAT
-*.rle
-OPENGATE_BOOT*.BMP
-expected_ad_*.h
-readcheck_avdec32.c
+**/out/
+build/
+**/build/
+
+# macOS / OS junk
 .DS_Store
+._*
+Thumbs.db
+
+# Never commit Sony firmware images or copyrighted game WADs
+BODYDATA.DAT
+unpacked/
+*.WAD
+*.wad
+*.dng
+*.DNG
+RAW_POOL.FX3
